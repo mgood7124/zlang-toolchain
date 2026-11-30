@@ -87,7 +87,7 @@ env:
   PREBUILT_PREFIX: /home/runner/.cache/prebuilt-deps
   XWIN_DIR: /home/runner/.cache/xwin
   ANDROID_NDK_HOME: /home/runner/.cache/android-ndk
-  MACOS_SDK_DIR: /home/runner/.cache/macos-sdk/MacOSX.sdk
+  MACOS_SDK_DIR: /Users/runner/.cache/macos-sdk/MacOSX.sdk
   CCACHE_DIR: /home/runner/.cache/ccache
   CCACHE_MAXSIZE: 2G
   CCACHE_COMPRESS: "1"
@@ -255,7 +255,14 @@ jobs:
       - name: Install Clang 22, LLD 22, Linux ARM cross-sysroots, CMake, Ninja & ccache
         run: |
           mkdir -p $APT_DEB_CACHE
-          if ! command -v clang-$LLVM_APT_VER >/dev/null 2>&1 || ! command -v lld-link-$LLVM_APT_VER >/dev/null 2>&1; then
+          NEED_APT=0
+          for cmd in cmake ninja clang-$LLVM_APT_VER lld-link-$LLVM_APT_VER swig ccache time unzip; do
+            command -v "$cmd" >/dev/null 2>&1 || NEED_APT=1
+          done
+          for pkg in python3-dev libxml2-dev libedit-dev; do
+            dpkg -s "$pkg" >/dev/null 2>&1 || NEED_APT=1
+          done
+          if [ "$NEED_APT" -eq 1 ]; then
             curl -fsSL "$(cat $URL_DIR/apt_key.url)" | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
             echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] $(cat $URL_DIR/apt_repo.url) llvm-toolchain-noble-$LLVM_APT_VER main" | sudo tee /etc/apt/sources.list.d/llvm-$LLVM_APT_VER.list
             sudo apt-get update
@@ -312,11 +319,16 @@ jobs:
       - name: Setup xwin Windows SDK + MSVC CRT sysroot (x64 + ARM64, windows-xwin only)
         if: matrix.target_os == 'windows-xwin' && steps.cache-xwin.outputs.cache-hit != 'true'
         run: |
-          XWIN_DIR_NAME="xwin-$XWIN_VER-x86_64-unknown-linux-musl"
-          curl -fsSL "$(cat $URL_DIR/xwin.url)" -o /tmp/xwin.tar.gz
-          tar -xzf /tmp/xwin.tar.gz -C /tmp
-          "/tmp/$XWIN_DIR_NAME/xwin" --accept-license --arch x86_64,aarch64 splat --output "$XWIN_DIR"
-          rm -rf /tmp/xwin*
+          API_URL="$(cat $URL_DIR/gh_api.url)"
+          XWIN_URL=$(curl -fsSL "$API_URL/repos/Jake-Shadle/xwin/releases/latest" | jq -r '.assets[] | select(.name | test("x86_64-unknown-linux-musl\\.tar\\.gz$")) | .browser_download_url')
+          [ -n "$XWIN_URL" ] || { echo "ERROR: Could not resolve Jake-Shadle/xwin Linux musl release asset"; exit 1; }
+          curl -fsSL "$XWIN_URL" -o /tmp/xwin.tar.gz
+          mkdir -p /tmp/xwin-extract
+          tar -xzf /tmp/xwin.tar.gz -C /tmp/xwin-extract
+          XWIN_BIN=$(find /tmp/xwin-extract -type f -name "xwin" | head -n 1)
+          chmod +x "$XWIN_BIN"
+          "$XWIN_BIN" --accept-license --arch x86_64,aarch64 splat --output "$XWIN_DIR"
+          rm -rf /tmp/xwin.tar.gz /tmp/xwin-extract
 
       - name: Generate CMake Windows MSVC cross-compile toolchain file (x86_64 or aarch64)
         if: matrix.target_os == 'windows-xwin'
@@ -352,7 +364,7 @@ jobs:
         if: matrix.target_os == 'macos'
         uses: actions/cache@v5
         with:
-          path: /home/runner/.cache/macos-sdk
+          path: ${{ env.MACOS_SDK_CACHE_DIR }}
           key: macos-sdk-sysroot-v1
 
       - name: Generate CMake macOS Darwin cross-compile toolchain file (macos only)
@@ -399,6 +411,7 @@ jobs:
           curl -fsSL "$(cat $URL_DIR/ndk.url)" -o /tmp/android-ndk.zip
           unzip -q /tmp/android-ndk.zip -d /tmp/ndk-extract
           rm -rf "$ANDROID_NDK_HOME"
+          mkdir -p "$(dirname "$ANDROID_NDK_HOME")"
           mv "/tmp/ndk-extract/$NDK_FOLDER" "$ANDROID_NDK_HOME"
           rm -rf /tmp/android-ndk.zip /tmp/ndk-extract
           "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version

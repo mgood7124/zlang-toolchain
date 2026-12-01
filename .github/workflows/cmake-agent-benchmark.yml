@@ -49,11 +49,10 @@ env:
   DEFAULT_PROMPT: |
     Create a minimal, clean C++ CMake project efficiently:
     1. Use a single top-level `CMakeLists.txt` without nested project files. Pass compiler and launcher flags (`-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache`) via CLI rather than hardcoding them inside `CMakeLists.txt`.
-    2. Prefer zero-dependency standard C++ unit tests. If using Catch2, copy this exact CMake block (never invent `fetch_content()`):
-       `include(FetchContent)`
-       `FetchContent_Declare(Catch2 GIT_REPOSITORY https://github.com/catchorg/Catch2.git GIT_TAG v3.7.1)`
-       `FetchContent_MakeAvailable(Catch2)`
-       Then link `Catch2::Catch2WithMain` directly and `#include <catch2/catch_test_macros.hpp>` (never `<catch2/catch.hpp>`). Use `apt-get` for large system libraries like LLVM instead of building them from source.
+    2. Prefer zero-dependency standard C++ unit tests. If a project uses Catch2 or GoogleTest, copy the exact `FetchContent` block below (never invent `fetch_content()`):
+       - Catch2: `include(FetchContent)` + `FetchContent_Declare(Catch2 GIT_REPOSITORY https://github.com GIT_TAG v3.7.1)` + `FetchContent_MakeAvailable(Catch2)`, link `Catch2::Catch2WithMain`, and `#include <catch2/catch_test_macros.hpp>`.
+       - GoogleTest: `include(FetchContent)` + `FetchContent_Declare(googletest GIT_REPOSITORY https://github.com GIT_TAG v1.15.2)` + `set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)` + `FetchContent_MakeAvailable(googletest)`, link `GTest::gtest_main`, and `#include <gtest/gtest.h>`.
+       Use `apt-get` for large system libraries like LLVM instead of building them from source.
     3. Run configuration, building, and testing in a single CLI pipeline: `cmake -B build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache && cmake --build build && ctest --test-dir build --output-on-failure --timeout 30`.
     4. Avoid running `rm -rf build` across iterations; when fixing `CMakeLists.txt`, overwrite the entire file cleanly with `write` (never use partial `edit` patches that leave duplicate `add_executable()` calls).
     5. You MUST execute the full configure, build, and `ctest` bash command and verify a 0 exit code in tool output before finishing—never claim completion without running it.

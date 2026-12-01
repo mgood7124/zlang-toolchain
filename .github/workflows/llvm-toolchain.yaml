@@ -238,7 +238,8 @@ jobs:
           H="http:"
           SL="/"
           printf '%s%s%s%s/llvm-snapshot.gpg.key' "$S" "$SL" "$SL" "$APT_LLVM_HOST" > $URL_DIR/apt_key.url
-          printf '%s%s%s%s/noble/' "$H" "$SL" "$SL" "$APT_LLVM_HOST" > $URL_DIR/apt_repo.url
+          CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME:-noble}")"
+          printf '%s%s%s%s/%s/' "$H" "$SL" "$SL" "$APT_LLVM_HOST" "$CODENAME" > $URL_DIR/apt_repo.url
           printf '%s%s%s%s/Jake-Shadle/xwin/releases/download/$XWIN_VER/xwin-$XWIN_VER-x86_64-unknown-linux-musl.tar.gz' "$S" "$SL" "$SL" "$GH_HOST" > $URL_DIR/xwin.url
           printf '%s%s%s%s.%s/android/repository/android-ndk-%s-linux.zip' "$S" "$SL" "$SL" "$DL_SUB" "$GOOGLE_ROOT" "${{ inputs.ndk_version }}" > $URL_DIR/ndk.url
           printf '%s%s%s%s' "$S" "$SL" "$SL" "$GH_HOST" > $URL_DIR/gh_server.url
@@ -250,7 +251,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ${{ env.APT_DEB_CACHE }}
-          key: apt-cmake-ninja-clang22-arm-lldb-ccache-v1
+          key: apt-cmake-ninja-clang22-arm-lldb-ccache-v2
 
       - name: Install Clang 22, LLD 22, Linux ARM cross-sysroots, CMake, Ninja & ccache
         run: |
@@ -263,9 +264,13 @@ jobs:
             dpkg -s "$pkg" >/dev/null 2>&1 || NEED_APT=1
           done
           if [ "$NEED_APT" -eq 1 ]; then
-            curl -fsSL "$(cat $URL_DIR/apt_key.url)" | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
-            echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] $(cat $URL_DIR/apt_repo.url) llvm-toolchain-noble-$LLVM_APT_VER main" | sudo tee /etc/apt/sources.list.d/llvm-$LLVM_APT_VER.list
             sudo apt-get update
+            if ! apt-cache show "clang-$LLVM_APT_VER" >/dev/null 2>&1; then
+              CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME:-noble}")"
+              curl -fsSL "$(cat $URL_DIR/apt_key.url)" | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+              echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] $(cat $URL_DIR/apt_repo.url) llvm-toolchain-${CODENAME}-$LLVM_APT_VER main" | sudo tee /etc/apt/sources.list.d/llvm-$LLVM_APT_VER.list
+              sudo apt-get update
+            fi
             sudo apt-get install -y -o Dir::Cache::archives="$APT_DEB_CACHE" \
               cmake ninja-build clang-$LLVM_APT_VER llvm-$LLVM_APT_VER lld-$LLVM_APT_VER swig python3-dev libxml2-dev libedit-dev ccache time unzip
           fi
@@ -742,7 +747,7 @@ jobs:
           fi
 
           if [ "$ALL_DONE" = "true" ]; then
-            tar -czf "/tmp/${KEY_PREFIX}-prebuilt.tar.gz" -C "$PREBUILT_PREFIX" .
+            tar --exclude='inc-cache' -czf "/tmp/${KEY_PREFIX}-prebuilt.tar.gz" -C "$PREBUILT_PREFIX" .
             gh release upload "$DEPS_RELEASE_TAG" "/tmp/${KEY_PREFIX}-prebuilt.tar.gz" \
               --repo "$GITHUB_REPOSITORY" --clobber
           fi
@@ -823,10 +828,14 @@ jobs:
       - name: Install Clang 22, ARM cross-sysroots & QEMU user-mode emulator (for ARM tests)
         if: steps.check-asset.outputs.ready == 'true'
         run: |
-          S="https:"; H="http:"; SL="/"
-          curl -fsSL "$S$SL$SL$APT_LLVM_HOST/llvm-snapshot.gpg.key" | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
-          echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] $H$SL$SL$APT_LLVM_HOST/noble/ llvm-toolchain-noble-$LLVM_APT_VER main" | sudo tee /etc/apt/sources.list.d/llvm-$LLVM_APT_VER.list
           sudo apt-get update
+          if ! apt-cache show "clang-$LLVM_APT_VER" >/dev/null 2>&1; then
+            CODENAME="$(. /etc/os-release && echo "${VERSION_CODENAME:-noble}")"
+            S="https:"; H="http:"; SL="/"
+            curl -fsSL "$S$SL$SL$APT_LLVM_HOST/llvm-snapshot.gpg.key" | sudo gpg --dearmor -o /usr/share/keyrings/llvm-archive-keyring.gpg
+            echo "deb [signed-by=/usr/share/keyrings/llvm-archive-keyring.gpg] $H$SL$SL$APT_LLVM_HOST/${CODENAME}/ llvm-toolchain-${CODENAME}-$LLVM_APT_VER main" | sudo tee /etc/apt/sources.list.d/llvm-$LLVM_APT_VER.list
+            sudo apt-get update
+          fi
           sudo apt-get install -y clang-$LLVM_APT_VER lld-$LLVM_APT_VER gcc-aarch64-linux-gnu g++-aarch64-linux-gnu gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf qemu-user-static
 
       - name: Download prebuilt ${{ matrix.suite_id }} archive & execute CTest (native or via QEMU)

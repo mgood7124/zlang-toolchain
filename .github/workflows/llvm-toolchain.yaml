@@ -586,7 +586,7 @@ jobs:
           fi
           
           # 2. Extract transitive LLVM, Clang, LLD & LLDB library targets in topological order
-          TARGETS=$(ninja -C "$BUILD_DIR" -t inputs "${ROOT_TARGETS[@]}" | grep -oE 'lib/(lib)?[A-Za-z0-9_+-]+\.(a|so|lib|dylib)' | sed -E 's|^lib/(lib)?||; s|\.(a|so|lib|dylib)$||' | awk '!seen[$0]++')
+          TARGETS=$(ninja -C "$BUILD_DIR" -t inputs "${ROOT_TARGETS[@]}" | awk 'match($0, /(^|\/)lib\/(lib)?([A-Za-z0-9_+-]+)\.(a|so|lib|dylib)$/, m) { if (!seen[m[3]]++) print m[3] }')
 
           TOTAL=$(printf '%s\n' "$TARGETS" | grep -c . || true)
           echo "Topological dependency queue ($TOTAL LLVM/Clang/LLD/LLDB libraries)"

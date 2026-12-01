@@ -171,22 +171,19 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 10
     steps:
-      - name: Cache MacOSX.sdk sysroot
-        id: cache-macos-sdk
-        uses: actions/cache@v5
-        with:
-          path: ${{ env.MACOS_SDK_CACHE_DIR }}
-          key: macos-sdk-sysroot-v1
-
-      - name: Extract MacOSX.sdk from Xcode (on cache miss)
-        if: steps.cache-macos-sdk.outputs.cache-hit != 'true'
+      - name: Upload MacOSX.sdk.tar.gz to Release (if missing)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          SDK_SRC="$(xcrun --show-sdk-path)"
-          echo "Packaging MacOSX.sdk from: $SDK_SRC"
-          mkdir -p "$MACOS_SDK_CACHE_DIR"
-          # Preserve relative symlinks (-a) so self-referential framework links (e.g. Ruby.framework) do not cycle
-          rsync -a "$SDK_SRC/" "$MACOS_SDK_CACHE_DIR/MacOSX.sdk/"
-          du -sh "$MACOS_SDK_CACHE_DIR/MacOSX.sdk"
+          if ! gh release view "$DEPS_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$DEPS_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --title "Incremental Full LLVM + Clang + LLD + LLDB + Runtimes" --prerelease
+          fi
+          ASSETS=$(gh release view "$DEPS_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' 2>/dev/null || true)
+          if ! echo "$ASSETS" | grep -qx "MacOSX.sdk.tar.gz"; then
+            SDK_SRC="$(xcrun --show-sdk-path)"
+            tar -czf /tmp/MacOSX.sdk.tar.gz -C "$SDK_SRC" usr System SDKSettings.json SDKSettings.plist
+            gh release upload "$DEPS_RELEASE_TAG" /tmp/MacOSX.sdk.tar.gz --repo "$GITHUB_REPOSITORY" --clobber
+          fi
 
   # Job 1: Parallel matrix builder across all selected OSes & ABIs on 16GB Linux VMs
   incremental-build:
@@ -365,12 +362,16 @@ jobs:
           set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
           EOF
 
-      - name: Restore cached MacOSX.sdk sysroot (macos only)
+      - name: Download & unpack MacOSX.sdk sysroot from Release (macos only)
         if: matrix.target_os == 'macos'
-        uses: actions/cache@v5
-        with:
-          path: ${{ env.MACOS_SDK_CACHE_DIR }}
-          key: macos-sdk-sysroot-v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$MACOS_SDK_DIR" /tmp/macos-sdk-dl
+          gh release download "$DEPS_RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "MacOSX.sdk.tar.gz" --dir /tmp/macos-sdk-dl
+          tar -xzf /tmp/macos-sdk-dl/MacOSX.sdk.tar.gz -C "$MACOS_SDK_DIR"
+          rm -rf /tmp/macos-sdk-dl
+          [ -d "$MACOS_SDK_DIR/usr/include" ] || { echo "ERROR: MacOSX.sdk sysroot missing at $MACOS_SDK_DIR"; exit 1; }
 
       - name: Generate CMake macOS Darwin cross-compile toolchain file (macos only)
         if: matrix.target_os == 'macos'
